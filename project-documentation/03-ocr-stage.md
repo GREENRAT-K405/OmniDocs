@@ -1,7 +1,7 @@
 # 03. OCR stage
 
 Code: `backend/omnidocs/pipeline/ocr.py` · Tests: `backend/tests/test_ocr.py`
-Previous: [02. Preprocessing stage](02-preprocessing-stage.md) · Next: schema and parsing
+Previous: [02. Preprocessing stage](02-preprocessing-stage.md) · Next: [04. Schema and parsing](04-schema-and-parsing-stage.md)
 
 ## In 30 seconds
 
