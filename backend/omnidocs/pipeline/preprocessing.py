@@ -48,6 +48,8 @@ Box = tuple[float, float, float, float]  # left, top, right, bottom
 class TextLine:
     text: str
     box: Box  # in pixels of the saved page image
+    confidence: float | None = None  # 0 to 1 from OCR; None for text copied from a PDF
+    slope: float = 0.0  # how far the text drops for each pixel to the right; 0 is level
 
 
 @dataclass(frozen=True)

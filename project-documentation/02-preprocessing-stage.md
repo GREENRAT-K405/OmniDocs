@@ -1,7 +1,7 @@
 # 02. Preprocessing stage
 
 Code: `backend/omnidocs/pipeline/preprocessing.py` · Tests: `backend/tests/test_preprocessing.py`
-Previous: [01. Input stage](01-input-stage.md) · Next: OCR
+Previous: [01. Input stage](01-input-stage.md) · Next: [03. OCR stage](03-ocr-stage.md)
 
 ## In 30 seconds
 
@@ -129,7 +129,7 @@ Good stories for "tell me about a bug you found".
 
 ## Known weaknesses
 
-1. **Not tested on real documents yet.** All tests use generated files, so 1500 px, 50% and 20 characters are starting guesses.
+1. **Barely tested on real documents.** 13 real receipt photos have gone through it without problems, but no real PDFs yet. So 1500 px, 50% and 20 characters are still starting guesses.
 2. **Text can be wrong but look normal.** If a font maps `3` to `8`, nothing here notices. *Later checks on totals may catch it.*
 3. **Invisible text is trusted.** White-on-white text in a digital PDF would be copied, so someone could hide a false total. *Fix: compare with OCR of the image, or check that ink exists under each box.*
 4. **Text drawn as a picture or as shapes is missed** when the page also has enough normal text, such as a seller's name in a logo. *Plan: run OCR if a key field is missing.*
