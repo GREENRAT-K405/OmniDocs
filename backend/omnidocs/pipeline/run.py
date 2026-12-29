@@ -57,7 +57,7 @@ def process(
     day_first: bool | None = None,
     ask: Ask | None = ask_model,
 ) -> Processed | Rejected:
-    """`ask` is the backup model, used only if the sums do not confirm the rules. None turns it off."""
+    """`ask` is the backup model, used only if the rules' result is in doubt. None turns it off."""
     file = read_file(path, storage)
     if isinstance(file, Rejected):
         return file
@@ -89,14 +89,20 @@ def read_file(
 def find_values(
     file: ReadFile, currency: str | None, day_first: bool | None, ask: Ask | None
 ) -> tuple[Output, tuple[str, ...]]:
-    """The second half: rules, sums, and the model if the sums do not pass. Also gives the warnings."""
+    """The second half: rules, sums, and the model if it is needed. Also gives the warnings.
+
+    It is needed if the sums do not pass, or if an item's name is not clear, which no sum can show."""
     warnings = file.warnings
     record, read_by = settle(extract(file.pages, currency, day_first)), "rules"
     validation = validate(record)
-    if ask and file.pages and validation.verdict != "passed":
+    passed = validation.verdict == "passed"
+    unsure = any(item.description.status != "found" for item in record.items)
+    if ask and file.pages and (unsure or not passed):
         try:
-            record = improve(record, file.images, file.pages, day_first, ask)
-            validation, read_by = validate(record), "rules and model"
+            improved = improve(record, file.images, file.pages, day_first, ask)
+            checked = validate(improved)
+            if checked.verdict == "passed" or not passed:  # never give up sums that work
+                record, validation, read_by = improved, checked, "rules and model"
         except ModelError as e:
             warnings = (*warnings, f"{MODEL_NOT_USED}: {e}")
     return Output(read_by=read_by, record=record, validation=validation), warnings

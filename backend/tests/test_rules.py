@@ -8,6 +8,7 @@ import pytest
 from omnidocs.pipeline.ocr import PageText
 from omnidocs.pipeline.preprocessing import TextLine
 from omnidocs.pipeline.rules import extract
+from omnidocs.pipeline.validation import settle
 
 LEFT, MIDDLE, RIGHT = 60, 450, 700
 
@@ -156,9 +157,74 @@ def test_misread_total_is_unreadable_and_not_replaced():
 
 
 def test_tax_in_two_parts_offers_the_sum_but_does_not_assume_it():
-    tax = read("Shop", ("CGST 2.5%", "2.50"), ("SGST 2.5%", "2.50"), ("Total", "105.00")).tax
+    tax = read("Shop", ("GST 2.5%", "2.50"), ("PST 2.5%", "2.50"), ("Total", "105.00")).tax
     assert tax.status == "unclear"
     assert set(tax.options) == {Decimal("5.00"), Decimal("2.50")}
+
+
+def test_cgst_and_sgst_are_two_parts_of_one_tax():
+    rows = (("CGST", "2.50"), ("SGST", "2.50"), ("IGST", "0.00"), ("Total", "105.00"))
+    assert read("Shop", *rows).tax.value == Decimal("5.00")
+    assert read("Shop", *rows, ("Total GST", "5.00")).tax.value == Decimal("5.00")
+
+
+@pytest.mark.parametrize(
+    "lines, tax",
+    [
+        ([("GST 12%", "1000.00", "60.00", "60.00", "1120.00")], "120.00"),  # two halves
+        ([("GST 5%", "200.00", "10.00")], "10.00"),
+        ([("GST 5%", "200.00", "10.00"), ("GST 18%", "100.00", "9.00", "9.00")], "28.00"),  # two rates
+    ],
+)
+def test_a_tax_line_is_proven_by_its_rate(lines, tax):
+    assert read("Shop", *lines, ("Net Payable", "999.00")).tax.value == Decimal(tax)
+
+
+def test_one_misread_tax_line_does_not_give_a_part_of_the_tax():
+    lines = (("GST 5%", "200.00", "10.00"), ("GST 18%", "100.00", "8.00", "8.00"))
+    assert read("Shop", *lines, ("Total", "328.00")).tax.value != 10
+
+
+def test_an_amount_after_other_words_does_not_belong_to_the_label():
+    assert read("Shop", ("Tax", "2.70", "Add Other", "0.00"), ("Total", "47.70")).tax.value == Decimal("2.70")
+
+
+@pytest.mark.parametrize(
+    "rows, total",
+    [
+        ([("Total", "80.00"), ("Amount paid", "80.00"), ("Balance due", "0.00")], 80),
+        ([("Balance due", "80.00")], 80),
+        ([("Total", "80.00"), ("Amount due", "84.00")], 84),  # something was added after the total
+        ([("Total", "80.00"), ("Balance due", "80.00")], 80),
+    ],
+)
+def test_what_is_still_owed_is_not_always_the_total(rows, total):
+    assert read("Shop", *rows).total.value == total
+
+
+def test_partly_paid_invoice_keeps_both_until_the_sums_decide():
+    rows = (("Subtotal", "75.00"), ("Tax", "5.00"), ("Total", "80.00"), ("Balance due", "30.00"))
+    record = read("Shop", *rows)
+    assert set(record.total.options) == {80, 30}
+    assert settle(record).total.value == 80
+
+
+@pytest.mark.parametrize("line", ["5 HRS x 2,480.00", "5 PCS × 2,480.00", "5 x 2,480.00"])
+def test_a_quantity_line_takes_its_name_from_the_line_above(line):
+    record = read("Shop", "Consulting", (line, "12,400.00"), ("Total", "12,400.00"))
+    assert [i.description.value for i in record.items] == ["Consulting"]
+
+
+def test_a_name_that_only_looks_like_a_quantity_is_kept():
+    record = read("Shop", ("Kleenex", "3.00"), ("Mix", "4.00"), ("Total", "7.00"))
+    assert [i.description.value for i in record.items] == ["Kleenex", "Mix"]
+
+
+def test_codes_before_a_name():
+    record = read("Shop", ("40012 Blue Shirt", "3.00"), ("2 0417 ACME Red Socks", "4.00"), ("Total", "7.00"))
+    code, columns = (i.description for i in record.items)
+    assert code.value == "Blue Shirt"
+    assert columns.status == "unclear"  # several table columns, so where does the name start?
 
 
 def test_known_facts_are_used():

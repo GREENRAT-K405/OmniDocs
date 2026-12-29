@@ -28,6 +28,9 @@ OCR or PDF text
 | `_kind` | What a label means. The first match wins, so `Total Tax` is a tax |
 | `_amount_for` | Finds the amount that belongs to a label |
 | `_settle` | Makes one field from all the places that give it |
+| `_total` | Chooses between the total and the amount still owed |
+| `_tax` | Adds up CGST and SGST |
+| `_tax_table` | Proves the tax on lines such as `GST 12%  1000  60  60` with its rate |
 | `_items` | Lines above the totals with a name and an amount in the same column as the total |
 | `_vendor` | A company name or the largest print, above the first price |
 | `_date` | A labelled date first; due and delivery dates are ignored |
@@ -60,7 +63,14 @@ uv run python -m omnidocs.pipeline.run receipt.jpg --currency EUR --day-first
 | `Tax 6% 45.00 2.70` | tax 2.70 | The last amount wins, and rates don't count |
 | `Total 45.00`, then `Grand Total 47.70` | total 47.70 | A grand total is the stronger label |
 | `Total 45.00` and `Total 47.70` | unclear, both kept | Nothing says which is right |
-| `CGST 2.50` and `SGST 2.50` | unclear: 5.00 or 2.50 | Tax in two parts. The sums choose later |
+| `CGST 2.50` and `SGST 2.50` | tax 5.00 | India prints one tax in two parts |
+| `GST 2.50` and `PST 2.50` | unclear: 5.00 or 2.50 | Perhaps two taxes, perhaps one shown twice. The sums choose later |
+| `GST 12%  1000.00  60.00  60.00` | tax 120.00 | 12% of 1000 = 60 + 60, so no guess is needed |
+| `Tax 2.70   Add Other 0.00` | tax 2.70 | Words after an amount start something else |
+| `Total 80.00`, `Balance due 0.00` | total 80.00 | Nothing is owed, because it was paid |
+| `Total 80.00`, `Balance due 30.00` | unclear, both kept | Partly paid. The sums choose later |
+| `Consulting`, then `5 HRS x 2,480.00` | item `Consulting` | The second line is a quantity, not a name |
+| `2 0417 ACME Red Socks` | name unclear | Several table columns ran together, so the model is asked |
 
 ## Decisions and why
 
@@ -97,10 +107,17 @@ CORD hides shop names and dates, so **vendor, address, date and invoice number w
 3. **`Cashier 52014` could count as cash paid.** Noticed while adding the payment fields. *Fix: `Cashier` has its own meaning.*
 4. **A test failed on text that slopes upwards.** The rules were right; my test drew the boxes wrongly.
 
+5. **`Balance due 0.00` became the total** on paid invoices, because it counted as a grand total. *Fix: what is owed is now a separate thing. Found by the evaluation.*
+6. **Half the tax.** CGST and SGST were offered as "one or the sum", and the model then picked one. *Fix: add them, as they are always two parts of one tax.*
+7. **Tax read as 0.00** from an unrelated `0.00` further along the line, and the sums still passed. *Fix: stop at the next words, and prove the tax with its rate.*
+
 ## Interview questions
 
 **Why rules at all, when models can read receipts?**
 They are free, instant and give the same answer every time. On 100 receipts the rules plus the sum checks were enough for 70. The model is needed only for the rest.
+
+**Isn't the CGST and SGST rule exactly the kind of special case you avoid?**
+It is about how a country's tax works, not how one shop prints a page. It is true for every GST bill in India, including shops I have never seen.
 
 **Don't rules become impossible to maintain?**
 They do if every layout gets one. So the rules hold only what is true almost everywhere, and there is a way to notice when they fail: the sums stop adding up. I did not have to make the rules perfect, only make their failures visible.
@@ -125,16 +142,18 @@ I wrote them on one half and measured on the other. Both halves come from the sa
 4. **Any date without a label counts**, even one inside a returns policy. Two dates make the field unclear.
 5. **An invoice number with spaces is cut** at the first space.
 6. **A number before an item name is taken as its quantity**, though it may be a line number.
-7. **Not yet tested on real invoices.**
+7. **Crowded wholesale bills are hard.** On five of eight real GST bills the rules found no items, so the model does that work. See [08. Evaluation](08-evaluation-stage.md).
 
 ## What the tests prove
 
-There are 38 test cases for this stage. The most important ones:
+There are 55 test cases for this stage. The most important ones:
 - a whole receipt is read correctly when level and when tilted either way
 - an invoice with columns, and with values below their labels
 - nine look-alikes, such as `Total Items` and `Cash`, are never the total
 - totals that disagree are unclear, and a misread total is not replaced
 - a photo and a digital PDF give the same record, and the saved JSON is identical when read back
+- tax in two parts, tax lines with one or two rates, and a misread tax line
+- the total of an invoice that is paid, unpaid or partly paid
 - one bad file does not stop the others
 
 ## Test yourself

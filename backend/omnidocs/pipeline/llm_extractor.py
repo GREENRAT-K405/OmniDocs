@@ -49,10 +49,13 @@ _AMOUNTS = {
     "discount": ("discount", {"discount"}),
     "service": ("service_charge", {"service"}),
     "tax": ("tax", {"tax"}),
-    "total": ("total", {"total", "grand_total"}),
+    "total": ("total", {"total", "grand_total", "due"}),
     "paid": ("amount_paid", {"paid"}),
     "change": ("change", {"change"}),
 }
+
+
+_IN_PARTS = {"tax", "discount"}
 
 
 class ModelError(Exception):
@@ -141,7 +144,10 @@ def improve(
     """Ask the model, check its values against the page, and combine them with the rules' record."""
     page = _Page(pages, record.currency.value)
     model = _check(ask(images), page, day_first)
-    combined = {name: _combine_amounts(getattr(record, name), getattr(model, name)) for name in _AMOUNTS}
+    combined = {
+        name: _combine_amounts(getattr(record, name), getattr(model, name), name in _IN_PARTS)
+        for name in _AMOUNTS
+    }
     combined |= {
         name: _combine(getattr(record, name), getattr(model, name))
         for name in ("vendor", "invoice_number", "date")
@@ -328,12 +334,17 @@ def _letters(text: str) -> str:
 # --- combining with the rules -------------------------------------------------------------------
 
 
-def _combine_amounts(rules: Amount, model: Amount) -> Amount:
-    """Agreement settles an amount. Otherwise all readings are kept for the sums to choose from."""
+def _combine_amounts(rules: Amount, model: Amount, in_parts: bool = False) -> Amount:
+    """Agreement settles an amount. Otherwise all readings are kept for the sums to choose from.
+
+    `in_parts` is for amounts that may be printed in parts. If the rules are not sure whether to add
+    them up, a model that names one part has not settled it."""
     ours, theirs = _readings(rules), _readings(model)
     if not ours or not theirs:
         return _with_source(model if theirs else rules, rules.source or model.source)
     both = [value for value in theirs if abs(value) in {abs(v) for v in ours}]
+    if in_parts and both and rules.status == "unclear":
+        return rules
     if len(both) == 1 and "found" in (rules.status, model.status):
         return Amount(value=both[0], source=rules.source or model.source)
     options = tuple(dict.fromkeys(both or [*ours, *theirs]))

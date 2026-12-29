@@ -10,7 +10,7 @@ Previous: [06. Validation](06-validation-stage.md) · Next: [08. Evaluation](08-
 ## Flow
 
 ```
-sums passed? -- yes --> done, the model is not used
+sums passed, and every item name clear? -- yes --> done, the model is not used
    |
    no
    |
@@ -38,7 +38,7 @@ NuExtract3 looks at the page image and fills in a template
 | `_combine_amounts` | Agreement settles an amount; otherwise both readings are kept |
 | `_combine` | The same for names and dates, which no sum can check |
 
-`process` in `run.py` decides whether to call it. If Ollama is not running or the answer is bad, the rules' result is kept and a warning is added.
+`find_values` in `run.py` decides whether to call it. An unclear item name is also a reason, because no sum can check a name. If the rules' sums already passed, the model's version is used only if its sums pass too. If Ollama is not running or the answer is bad, the rules' result is kept and a warning is added.
 
 **Setup:** install Ollama, then run `ollama pull numind/nuextract3:Q4_K_M` (3.4 GB).
 
@@ -101,6 +101,8 @@ On 100 CORD receipts with the currency set to rupiah:
 1. **Qwen3-VL seemed to fail completely.** It returned `null` for nearly every amount. My test allowed `null` for each field; with plain text fields it did as well as NuExtract3. *Lesson: a surprisingly bad result may be the test's fault. Check before you judge.*
 2. **A misspelled shop name counted as a disagreement.** OCR had one letter wrong and the model read the same spot correctly. *Fix: names that are nearly the same agree. Invoice numbers must still match exactly.*
 
+3. **The model settled half a tax.** The rules were not sure whether to add two parts, the model named one, and that counted as agreement. *Fix: for amounts printed in parts, only the sums may settle it.*
+
 ## Interview questions
 
 **How do you stop the model from hallucinating?**
@@ -135,7 +137,7 @@ There is not enough labelled data yet. Corrections from human review could provi
 
 ## What the tests prove
 
-There are 18 test cases for this stage, using fixed answers instead of the real model, so they are fast and always the same. The most important ones:
+There are 19 test cases for this stage, using fixed answers instead of the real model, so they are fast and always the same. The most important ones:
 - a layout that the rules get wrong is fixed
 - a price that is not printed is flagged, and a printed price can't be used twice
 - cash is not accepted as the total

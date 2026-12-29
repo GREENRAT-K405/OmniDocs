@@ -1,11 +1,11 @@
 # 08. Evaluation stage
 
 Code: `backend/omnidocs/evaluation/` (`samples.py`, `scoring.py`, `run.py`) · Tests: `test_samples.py`, `test_scoring.py`, `test_evaluation.py`
-Previous: [07. Backup model](07-backup-model-stage.md) · Next: fixing what it found, then human review
+Previous: [07. Backup model](07-backup-model-stage.md) · Next: human review
 
 ## In 30 seconds
 
-> I run the pipeline on 28 documents whose answers I already know, and compare every value. Each one is correct, flagged, missing or wrong. I separate wrong from flagged because they are not equally bad: a flagged value gets fixed by a person, but a wrong one slips through. The worst kind is wrong while the sums passed, because then nobody looks. On real documents, the rules alone got 35% of values right, and the backup model raised that to 69%.
+> I run the pipeline on 28 documents whose answers I already know, and compare every value. Each one is correct, flagged, missing or wrong. I separate wrong from flagged because they are not equally bad: a flagged value gets fixed by a person, but a wrong one slips through. The worst kind is wrong while the sums passed, because then nobody looks. It showed me five general problems. After fixing them, unnoticed mistakes fell from 15 to 3, and documents that pass on their own rose from 11 to 20 of 28.
 
 ## Flow
 
@@ -96,7 +96,7 @@ For this, `process` in the pipeline was split into `read_file` (slow: check, pre
 
 ## Measured results: the starting point
 
-Measured on 2026-12-29, before fixing anything it found.
+Measured on 2026-12-29, before fixing anything it found. The scores after fixing are in the next section.
 
 | | Values | Correct | Flagged | Missing | Wrong | Unnoticed | Sums passed |
 |---|---|---|---|---|---|---|---|
@@ -113,15 +113,39 @@ By condition, with rules + model: clean 93% correct, noisy 80%, difficult 70%.
 - **15 wrong values went unnoticed:** 14 item names, and one tax read as 0.00. Sums can't check a name.
 - **Without preprocessing, the score drops by about 1 point.** But it changes only 5 of the 28 files: 4 digital PDFs and 1 very large scan. The others were already upright and a normal size, so this does not show what it is worth on sideways phone photos.
 
-## What it found
+## What it found, and what fixing it gained
 
-All of these are general problems, not one shop's layout. None is fixed yet.
+All five are general problems, not one shop's layout.
 
-1. **A label can lose its amount.** OCR reports a tilt of about 1 degree on a level page. Across a wide gap that is enough to put `TOTAL` and its amount on different rows.
-2. **Half the tax.** When CGST and SGST are printed separately, only one was used on 4 documents.
-3. **`Balance due 0.00` is taken as the total** on paid invoices. The model disagrees, so 6 documents are flagged for no good reason.
-4. **A tax of 0.00 is accepted** although the bill shows real tax elsewhere. The sums still work, because the prices already include tax.
-5. **Item names.** The unit (`PCS x`) or a product code is taken as the name.
+| Problem | Fix | Explained in |
+|---|---|---|
+| A tiny false tilt separated labels from amounts | Check the tilt against how words line up across the page | [03](03-ocr-stage.md) |
+| Only one of CGST and SGST was used | Add them, and prove the tax with its rate | [05](05-rules-and-json-stage.md) |
+| `Balance due 0.00` was taken as the total | What is owed is not the total | [05](05-rules-and-json-stage.md), [06](06-validation-stage.md) |
+| Tax of 0.00 was accepted | Words after an amount start something else | [05](05-rules-and-json-stage.md) |
+| Units and codes in item names | Use the line above, or ask the model | [05](05-rules-and-json-stage.md), [07](07-backup-model-stage.md) |
+
+| Rules + model | Before | After |
+|---|---|---|
+| Real values correct | 69% | **74%** |
+| Invented values correct | 93% | **97%** |
+| Wrong values | 30 | **14** |
+| Unnoticed | 15 | **3** |
+| Documents whose sums pass | 11 of 28 | **20 of 28** (6 real, 14 invented) |
+
+- **No total or tax is wrong.** Each one is correct, flagged or missing.
+- **100 other receipts (CORD) were checked for damage:** the same 89 were confirmed, and no total or tax changed.
+- **These scores flatter the system a little**, because the problems were found in the same documents. A fair test needs new ones.
+- **The first fix gained nothing here.** None of the 28 has that problem in a way that shows. It was found by a unit test for the evaluation, and checked on made-up pages.
+
+**What is left:**
+1. On real bills the model often takes the MRP for the unit price.
+2. Three mistakes are still unnoticed: two item names with extra digits, and one unit price.
+3. 8 of the 14 real documents still need a person.
+
+### Two lessons from fixing
+- **A fix can break something else.** One real receipt stopped passing after the tax fix, because the sums could now choose impossible taxes. Only running everything again showed it.
+- **Check the goal, not only the score.** All six paid invoices had the right total, but still did not pass. The cause was a second problem: the minus sign on the payment.
 
 ## Decisions and why
 
@@ -149,10 +173,10 @@ The sums are checked, and a person compared the real ones with the images. A wro
 Yes, that is a risk. After fixing things with them, their score no longer predicts new documents. So the last check must use documents that were never used for fixing.
 
 **Why so low on real documents?**
-They are crowded wholesale bills with up to 17 columns, stamps, handwriting and folds. The rules were made for simpler receipts. For most of the errors the system knew it was unsure or found nothing.
+They are crowded wholesale bills with up to 17 columns, stamps, handwriting and folds. The rules were made for simpler receipts. For most values that were not correct, the system knew it was unsure or found nothing.
 
-**Why does the model still leave tax wrong?**
-CGST and SGST are equal amounts, so a value that is half the tax really is on the page beside a tax label. It passes those checks, and only the sums can notice.
+**How could a wrong tax get past the model's checks?**
+CGST and SGST are equal amounts, so half the tax really is on the page beside a tax label. The rules now add the two parts, and the model naming one of them no longer settles it.
 
 **Are the results the same every time?**
 The rules' scores came out identical in repeated runs. The model uses temperature 0, but I have not measured whether it varies.

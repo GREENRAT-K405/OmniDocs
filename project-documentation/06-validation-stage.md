@@ -33,6 +33,7 @@ Each check is `passed`, `failed` or `not checked`. Together they give a verdict:
 | `validate` | Runs the four checks and returns the verdict |
 | `settle` | Lets the sums choose between unclear readings |
 | `_ways` | The different sums that shops print |
+| `_believable` | Rules out a tax of more than half the total |
 | `_equal` | Equal apart from rounding: at most 2 in the last printed digit |
 
 ## Shops do not all add up the same way
@@ -47,10 +48,11 @@ So tax, service and discount are each tried both ways. An amount that was left o
 
 ## How sums settle unclear values
 
-`CGST 2.50` and `SGST 2.50` could mean a tax of 2.50 or 5.00. With a subtotal of 100 and a total of 105, only 5.00 works, so it is chosen. The options stay in the record, to show that there was a choice.
+`GST 2.50` and `PST 2.50` could mean a tax of 2.50 or 5.00. With a subtotal of 100 and a total of 105, only 5.00 works, so it is chosen. The options stay in the record, to show that there was a choice.
 
 - **Exactly one** combination must work. `45.000` everywhere works as 45 and as 45000, so it stays unclear.
 - A clear value is never changed.
+- **A tax over half the total is never chosen.** It is usually the price before tax, read beside a tax label.
 
 ## Decisions and why
 
@@ -78,6 +80,8 @@ So tax, service and discount are each tried both ways. An amount that was left o
 
 1. **`0.333 x 2.99 = 1.00` failed.** The product has five decimals, so the allowed difference became tiny. *Fix: round the product to the digits that are printed.*
 2. **A pass hid wrong items.** On 9 of the 70 passed receipts the items were not exactly right, although the total was. *Lesson: accept field by field, using `confirmed`, not the whole receipt at once.*
+
+3. **Paid invoices failed.** They print the payment as `-80.00`, and -80 is not 80. *Fix: ignore the sign of the payment. Found by the evaluation, after the total was already right.*
 
 ## Interview questions
 
@@ -110,8 +114,8 @@ It is evidence from the document itself, independent of the reader. A calibrated
 
 ## What the tests prove
 
-There are 32 test cases for this stage. The most important ones:
-- 14 kinds of correct receipts pass, including tax inside the price and a discount printed with a minus
+There are 34 test cases for this stage. The most important ones:
+- 15 kinds of correct receipts pass, including tax inside the price and a discount printed with a minus
 - misread or extra amounts fail
 - a receipt with only a total is unchecked, never passed
 - one failed sum outweighs one that works
@@ -124,7 +128,7 @@ Answer aloud before looking back.
 
 1. Why is "unchecked" different from "passed"?
 2. Give a receipt that is wrong but passes.
-3. Why can the sums settle `CGST` and `SGST`, but not `45.000`?
+3. Why can the sums settle `GST` and `PST`, but not `45.000`?
 4. Why should one failed check outweigh two that pass?
 5. How would you measure how good this stage is?
 

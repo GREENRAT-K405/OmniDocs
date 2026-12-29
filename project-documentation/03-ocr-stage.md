@@ -39,6 +39,7 @@ page
 | `line_drift` | Vertical distance between two pieces once the tilt is allowed for |
 | `text_height` | Height of the print itself, as a tilted word's box is taller than its text |
 | `_smooth_slopes` | Gives each word the typical slope of the text around it |
+| `_level` | Corrects a small tilt error that all the words share |
 | `_reading_order` | Sorts the pieces the way a person would read them |
 | `_engine` | Loads the OCR models once and reuses them |
 
@@ -65,6 +66,8 @@ ORDER BY:       GUEST
 3. To find the next word, we follow that slope instead of a flat line.
 
 The slope is **local**, because paper bends. On one bent receipt the print sloped up at the top and down near the bottom, so a single angle for the page would not have worked. The image is never changed.
+
+**A last check across the page.** The slope of one word is measured over a short distance, so being a pixel or two off looks like a degree. On a level page that small error was enough to separate `TOTAL` from an amount on the far side. So `_level` tries slightly different tilts, up to 1.4 degrees either way, and asks: with which one do words line up best with the words to their right? The measured tilt is kept unless another one is clearly better.
 
 ## Decisions and why
 
@@ -100,6 +103,7 @@ On one receipt the label itself was wrong: the paper says `20.000` and the label
 1. **`98` was read as `86`, with 100% confidence.** RapidOCR has a step that turns text it believes is upside down, and `98` upside down looks like `86`. It got 24 of 384 short numbers wrong. With the step off, all 384 were right. *Lesson: test a library's defaults on your own kind of data.*
 2. **A long receipt was almost completely lost.** By default, images over 2,000 px are shrunk, which made the print too small to read. *Fix: turn that off.*
 3. **Tilt mixed neighbouring lines.** Found on a real phone photo, not in tests. *Fix: follow the local slope. The 12 CORD receipts were compared before and after, and none got worse.*
+4. **A level page was read as tilted.** Found by the evaluation: every word came out about 1 degree off, so labels far from their amounts lost them. *Fix: `_level`. On made-up sparse pages, rows joined went from about 67% to 100%, and the results on 100 CORD receipts did not change. A first version that needed less evidence swapped two rows on one receipt, so it now has to be clearly better.*
 4. **My first measurement was wrong.** It showed exactly half the text missing, because it expected whole phrases and OCR returned single words. *Lesson: a suspiciously neat result often means the test is broken.*
 
 ## Interview questions
@@ -140,11 +144,12 @@ Loading takes time and memory. `lru_cache` keeps one copy for each process, whic
 
 ## What the tests prove
 
-There are 20 test cases for this stage. The most important ones:
+There are 32 test cases for this stage. The most important ones:
 - digital PDF text never triggers OCR
 - a label and its amount stay separate, while words of a label join
 - lines tilted up to about 14 degrees don't take words from the next line
 - a page that slopes up at the top and down at the bottom is read correctly
+- an error of up to 0.02 in the slope is corrected, on level and tilted pages
 - `98`, `86`, `09`, `60` and similar numbers are not flipped
 - a 6,100 px receipt keeps its small print
 - boxes are scaled back correctly when a huge page is shrunk

@@ -38,6 +38,7 @@ def status(result, name):
         record(total="47.70", paid="50.00", change="2.30"),
         record(total="47.70", paid="50.00", change="-2.30"),
         record(total="47.70", paid="47.70"),
+        record(total="47.70", paid="-47.70"),  # taken off what is owed
     ],
 )
 def test_sums_that_work(receipt):
@@ -123,3 +124,11 @@ def test_sums_that_work_both_ways_settle_nothing():
 def test_reading_that_took_no_part_stays_unclear():
     fixed = settle(record(subtotal="15.00", tax=("0.90", "0.09"), total="15.00"))
     assert fixed.tax.status == "unclear"
+
+
+def test_the_sums_never_choose_a_tax_that_is_most_of_the_total():
+    # 42.45 is the price before tax, read beside the tax label. As "tax inside the price" it would work.
+    fixed = settle(record(["45.00"], subtotal="45.00", tax=("42.45", "2.55"), total="45.00"))
+    assert fixed.tax.value != Decimal("42.45")
+    fixed = settle(record(subtotal="42.45", tax=("42.45", "2.55"), total="45.00"))
+    assert fixed.tax.value == Decimal("2.55")

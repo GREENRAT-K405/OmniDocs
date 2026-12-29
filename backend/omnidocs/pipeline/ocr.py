@@ -24,6 +24,8 @@ MAX_OCR_PIXELS = 15_000_000
 MAX_WORD_GAP = 0.8  # of the text height; a wider gap keeps a label and its amount apart
 MAX_LINE_DRIFT = 0.45  # of the text height; how far off the line a word may sit
 SLOPE_REACH = 6  # text heights above and below that help to decide the local slope
+MAX_SLOPE_ERROR = 0.025  # about 1.4 degrees; how wrong the measured tilt of a whole page may be
+MIN_LEVEL_GAIN = 0.08  # of the text height; how much better another tilt must line the words up
 
 
 @dataclass(frozen=True)
@@ -72,7 +74,7 @@ def join_words(words: list[TextLine]) -> tuple[TextLine, ...]:
     A piece is only as certain as its weakest word, so it keeps the lowest confidence.
     """
     pieces: list[list[TextLine]] = []
-    for word in sorted(_smooth_slopes(words), key=lambda w: w.box[0]):
+    for word in sorted(_level(_smooth_slopes(words)), key=lambda w: w.box[0]):
         near = [p for p in pieces if _follows(p[-1], word)]
         if near:
             min(near, key=lambda p: line_drift(p[-1], word)).append(word)
@@ -137,6 +139,38 @@ def _smooth_slopes(words: list[TextLine]) -> list[TextLine]:
         typical = slopes[order][np.searchsorted(weights, weights[-1] / 2)]  # weighted median
         smoothed.append(replace(word, slope=float(typical)))
     return smoothed
+
+
+def _level(words: list[TextLine]) -> list[TextLine]:
+    """Correct a small error in the tilt that all the words share.
+
+    A tilt is measured along a single word, so being off by a pixel or two looks like a degree. That
+    is enough to miss an amount on the far side of the page. Across the whole page it shows: with the
+    right tilt, words line up with the words to their right.
+    """
+    if len(words) < 2:
+        return words
+    centres = np.array([_centre(w) for w in words])
+    heights = np.array([text_height(w) for w in words])
+    slopes = np.array([w.slope for w in words])
+    lefts, rights = np.array([w.box[0] for w in words]), np.array([w.box[2] for w in words])
+
+    run = centres[:, 0][None, :] - centres[:, 0][:, None]
+    drop = centres[:, 1][None, :] - centres[:, 1][:, None] - (slopes[None, :] + slopes[:, None]) / 2 * run
+    height = np.minimum(heights[None, :], heights[:, None])
+    to_the_right = lefts[None, :] - rights[:, None] > -height
+
+    def misfit(change: float) -> float:
+        """How far each word is from lining up with something, on average, in text heights."""
+        off = np.where(to_the_right, np.abs(drop - change * run) / height, 1.0)
+        return float(np.minimum(off.min(axis=1), MAX_LINE_DRIFT).mean())
+
+    # The measured tilt stays unless another one is clearly better
+    changes = sorted(np.linspace(-MAX_SLOPE_ERROR, MAX_SLOPE_ERROR, 21), key=abs)
+    best = min(changes, key=lambda change: misfit(change) + abs(change))
+    if misfit(best) > misfit(0.0) - MIN_LEVEL_GAIN:
+        return words
+    return [replace(word, slope=round(word.slope + float(best), 4)) for word in words]
 
 
 def _reading_order(lines: list[TextLine]) -> tuple[TextLine, ...]:

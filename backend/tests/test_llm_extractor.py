@@ -173,3 +173,10 @@ def test_missing_ollama_or_model_is_a_clear_error(monkeypatch, error):
     monkeypatch.setattr(llm_extractor.urllib.request, "urlopen", fail)
     with pytest.raises(ModelError, match="Ollama"):
         ask_model([])
+
+
+def test_a_model_that_names_half_the_tax_does_not_settle_it():
+    rows = (("Tea", "100.00"), ("GST", "3.00"), ("PST", "2.00"), ("Total", "109.00"))
+    before, after = read(rows, tax="3.00", total="109.00")
+    assert before.tax.status == after.tax.status == "unclear"
+    assert 5 in after.tax.options

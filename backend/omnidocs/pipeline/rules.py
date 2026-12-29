@@ -64,20 +64,40 @@ _LABELS = [
             r"(?:total\s*)?(?:sales\s*)?(?:tax(?:es)?\b|vat\b|[cis]?gst\b|sst\b|hst\b|pst\b|pb\s*[1i]\b|ppn\b|pajak|mwst|tva\b|iva\b)",
         ),
         (
+            "due",  # what is still owed, which is 0 on a paid invoice
+            r"(?:total\s*)?(?:amount|balance)\s*due",
+        ),
+        (
             "grand_total",
             (
-                r"grand\s*t[o0]tal|(?:total\s*)?(?:amount|balance)\s*(?:due|payable)|total\s*(?:due|payable|to\s*pay)"
+                r"grand\s*t[o0]tal|(?:total\s*)?(?:amount|balance)\s*payable|total\s*(?:due|payable|to\s*pay)"
                 r"|nett?\s*(?:payable|to\s*pay)"
             ),
         ),
         ("total", r"t[o0]tal(?!l)|(?:[a-z]+ ){1,3}total\W*$"),  # also `For Here Total`
     ]
 ]
-_SUMMARY = {"discount", "subtotal", "service", "tax", "rounding", "grand_total", "total", "paid", "change"}
+_SUMMARY = {
+    "discount",
+    "subtotal",
+    "service",
+    "tax",
+    "rounding",
+    "due",
+    "grand_total",
+    "total",
+    "paid",
+    "change",
+}
+# India splits one tax into parts that are printed separately, so their sum is the tax.
+_TAX_PART = re.compile(r"\b(cgst|sgst|utgst|igst)\b", re.IGNORECASE)
+_RATE = re.compile(r"(\d{1,2}(?:\.\d+)?)\s*%")
 
 _COLUMN_WORDS = re.compile(
     r"\b(?:description|items?|product|qty|quantity|rate|(?:unit\s*)?price|amount|total)\b", re.IGNORECASE
 )
+# `5 HRS x 2,480.00` under a product: how many of it, not its name
+_QUANTITY_LINE = re.compile(r"[\W\d]*[^\W\d_]{0,6}\W*(?:\b[xX]|[×@*])[\W\d]*$")
 _DATE_LABEL = re.compile(r"\bdate\b|\bdated\b|\bissued\b|\btgl\b|\btanggal\b", re.IGNORECASE)
 _OTHER_DATE = re.compile(
     r"\bdue\b|expir|\bexp\b|deliver|valid|\bship|\bperiod\b|\bpay(?:ment)?\b|birth|\border\b", re.IGNORECASE
@@ -165,7 +185,7 @@ def extract(pages: Iterable[PageText], currency: str | None = None, day_first: b
                 found[piece.kind].append(match)
 
     vendor = _vendor(rows)
-    total = _settle(found["grand_total"] or found["total"])
+    total = _total(found["grand_total"] or found["total"], found["due"])
     subtotal = _settle(found["subtotal"])
     return Record(
         vendor=vendor,
@@ -177,7 +197,7 @@ def extract(pages: Iterable[PageText], currency: str | None = None, day_first: b
         subtotal=subtotal,
         discount=_settle(found["discount"], parts=True),
         service=_settle(found["service"]),
-        tax=_settle(found["tax"], parts=True),
+        tax=_tax(found["tax"], _tax_table(rows, amounts)),
         rounding=_settle(found["rounding"]),
         total=total,
         paid=_settle(found["paid"]),
@@ -265,6 +285,68 @@ def _settle[T](found: list[_Found[T]], parts: bool = False) -> FieldValue[T]:
     return FieldValue.from_reading(Reading(tuple(options)), readable[0].source)
 
 
+def _total(totals: list[_Found[Decimal]], due: list[_Found[Decimal]]) -> Amount:
+    """The amount due is the total, unless part of it was already paid."""
+    total, owed = _settle(totals), _settle(due)
+    if owed.value is None or total.value is None or owed.value > total.value:  # such as tax added after
+        return owed if due else total
+    if owed.value == 0:
+        return total
+    return _settle([*totals, *due])
+
+
+def _tax(found: list[_Found[Decimal]], table: list[_Found[Decimal]]) -> Amount:
+    """The whole tax, also when it is printed in parts such as CGST and SGST."""
+    # `IGST 0.00` beside a real CGST only says that this kind of tax does not apply
+    found = [f for f in found if f.reading.value != 0] or found
+    parts: dict[str, set[Decimal | None]] = {}
+    for f in found:
+        if len(names := set(map(str.lower, _TAX_PART.findall(f.source.label or "")))) == 1:
+            parts.setdefault(names.pop(), set()).add(f.reading.value)
+    values = [value for part in parts.values() for value in part]
+    if len(parts) > 1 and len(values) == len(parts) and None not in values:
+        first = next(f for f in found if _TAX_PART.search(f.source.label or ""))
+        whole = [f for f in found if not _TAX_PART.search(f.source.label or "")]
+        return _settle([_Found(Reading((sum(values),)), first.source), *(table or whole)])
+    return _settle(table) if table else _settle(found, parts=True)
+
+
+def _tax_table(rows: list[Row], amounts: AmountReader) -> list[_Found[Decimal]]:
+    """The tax from lines such as `GST 12%  1000.00  60.00  60.00`, added up over the rates.
+
+    Which number is which is not guessed: rate x base must give an amount on the same line. If that
+    fails for any of the lines, nothing is returned, as a part of the tax is worse than none."""
+    taxes: dict[Decimal, Decimal] = {}
+    first = None
+    for row in rows:
+        if {piece.kind for piece in row} & (_SUMMARY - {"tax", "rounding"}):
+            continue
+        label = next((p for p in row if p.kind == "tax" and _RATE.search(p.text)), None)
+        if label is None:
+            continue
+        right = row[row.index(label) + 1 :]
+        values = [v for p in right if amounts.is_price(p.text) and (v := amounts.read(p.text).value)]
+        if len(values) < 2:
+            continue  # only an amount, or a rate that does not apply here
+        rate = Decimal(_RATE.search(label.text)[1])
+        tax = _proven_tax(rate, values)
+        if tax is None:
+            return []
+        taxes[rate] = tax
+        first = first or label
+    return [_Found(Reading((sum(taxes.values()),)), source_of(first))] if taxes else []
+
+
+def _proven_tax(rate: Decimal, values: list[Decimal]) -> Decimal | None:
+    """The tax among these amounts, whole or as two equal halves."""
+    for i, base in enumerate(values):
+        rest, expected = values[i + 1 :], base * rate / 100
+        for tax in [*rest, *(2 * v for v in rest if rest.count(v) == 2)]:
+            if abs(tax - expected) <= Decimal("0.02"):
+                return tax
+    return None
+
+
 # --- amounts ----------------------------------------------------------------------------------
 
 
@@ -278,6 +360,9 @@ def _amount_for(label: Piece, row: Row, below: list[Row], amounts: AmountReader)
     right = []
     for piece in row[row.index(label) + 1 :]:
         if piece.kind:
+            break
+        # Words after an amount start something else, such as `Tax 2.70   Other 0.00`
+        if re.search(r"[^\W\d_]{4}", piece.text) and any(amounts.is_price(p.text) for p in right):
             break
         right.append(piece)
     for piece in reversed(right):
@@ -332,6 +417,7 @@ def _items(rows: list[Row], amounts: AmountReader, total: Source | None) -> tupl
         if last is None or not _in_column(last, total):
             waiting = words[0] if words and not prices else None
             continue
+        words = [p for p in words if not _QUANTITY_LINE.match(p.text)]
         name = words[0] if words else waiting
         waiting = None
         if name is None:
@@ -381,8 +467,15 @@ def _item(name: Piece, others: list[Piece], last: Piece, amounts: AmountReader) 
     def field(found: _Found[Decimal] | None) -> Amount:
         return Amount.from_reading(found.reading, found.source) if found else Amount()
 
+    # A line number and a code before the name mean that table columns were read as one text. Then
+    # more of them may be in there, such as the maker, and we cannot tell where the name starts.
+    text = text.strip()
+    merged = re.match(r"\W*\d+\s+\d{3,}\s+(?=\D)", text)
+    text = re.sub(r"^\d{4,}\s+(?=[^\W\d]{2})", "", text)  # a product code
     return LineItem(
-        description=Text(value=text.strip(), source=source_of(name)),
+        description=Text(options=(text,), source=source_of(name))
+        if merged
+        else Text(value=text, source=source_of(name)),
         quantity=field(quantity),
         unit_price=field(unit_price),
         amount=amount,

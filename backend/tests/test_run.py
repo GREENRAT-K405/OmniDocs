@@ -6,7 +6,7 @@ from reportlab.pdfgen import canvas
 
 from omnidocs.pipeline import run
 from omnidocs.pipeline.intake import Rejected
-from omnidocs.pipeline.llm_extractor import ModelError
+from omnidocs.pipeline.llm_extractor import Answer, ModelError
 from omnidocs.pipeline.run import Output, process
 
 ROWS = [
@@ -85,3 +85,23 @@ def test_model_is_asked_only_when_the_sums_do_not_pass(tmp_path):
     assert len(asked) == 1
     assert result.read_by == "rules"  # the rules' record is kept
     assert "not used" in result.warnings[-1]
+
+
+def test_model_is_asked_about_unclear_names_but_never_costs_a_passing_record(tmp_path):
+    pdf = canvas.Canvas(str(tmp_path / "merged.pdf"))
+    for i, (label, amount) in enumerate([*ROWS[:2], ("2 0417 ACME Green Tea", "45.00"), *ROWS[3:]]):
+        pdf.drawString(60, 780 - i * 30, label)
+        pdf.drawString(480, 780 - i * 30, amount)
+    pdf.save()
+
+    def model(amount):
+        item = {"description": "Green Tea", "amount": amount}
+        return lambda images: Answer(items=[item], total="47.70")
+
+    good = process(tmp_path / "merged.pdf", tmp_path / "data", ask=model("45.00"))
+    assert (good.read_by, good.validation.verdict) == ("rules and model", "passed")
+    assert good.record.items[0].description.value == "Green Tea"
+
+    bad = process(tmp_path / "merged.pdf", tmp_path / "data", ask=model("2.70"))
+    assert bad.validation.verdict == "passed"
+    assert bad.record.items[0].amount.value == Decimal("45.00")

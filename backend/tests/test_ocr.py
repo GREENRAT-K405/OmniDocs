@@ -78,6 +78,18 @@ def test_bent_page_uses_the_local_slope():
     assert [p.text for p in join_words(top + bottom)] == ["a0 a1 a2 a3 a4", "b0 b1 b2 b3 b4"]
 
 
+@pytest.mark.parametrize("error", [-0.02, -0.01, 0.01, 0.02])
+@pytest.mark.parametrize("slope", [-0.05, 0.0, 0.05])
+def test_small_error_in_the_tilt_is_corrected(slope, error):
+    words = []
+    for i, y in enumerate((100, 175, 250, 325)):
+        for x, text in ((100, f"label {i}"), (1200, f"{i}.00")):
+            top = y + slope * (x + 50)
+            words.append(TextLine(text, (x, top - 20, x + 100, top + 20), 0.9, slope + error))
+    label, amount = sorted((w for w in join_words(words) if "3" in w.text), key=lambda w: w.box[0])
+    assert line_drift(label, amount) < 6
+
+
 def test_no_words():
     assert join_words([]) == ()
 

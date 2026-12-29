@@ -71,6 +71,8 @@ def settle(record: Record) -> Record:
     for values in product(*choices):
         chosen = {n: getattr(record, n).model_copy(update={"value": v}) for n, v in zip(unclear, values)}
         candidate = record.model_copy(update=chosen)
+        if not _believable(candidate):
+            continue
         result = validate(candidate)
         if result.verdict == "passed":
             works.append((candidate, result))
@@ -81,6 +83,12 @@ def settle(record: Record) -> Record:
     return record.model_copy(
         update={name: getattr(candidate, name) for name in unclear if name in result.confirmed}
     )
+
+
+def _believable(record: Record) -> bool:
+    """A tax of more than half the total is some other amount that was read beside a tax label."""
+    tax, total = record.tax.value, record.total.value
+    return tax is None or total is None or abs(tax) <= abs(total) / 2
 
 
 # --- the checks -------------------------------------------------------------------------------
@@ -125,6 +133,7 @@ def _payment(record: Record) -> Check:
     total, paid, change = record.total.value, record.paid.value, record.change.value
     if total is None or not paid:  # an unpaid invoice may print `Paid 0.00`
         return _skip("payment", "needs a clear total and amount paid")
+    paid = abs(paid)  # invoices often print `Amount paid -80.00`
     if record.change.status not in ("found", "missing"):
         return _skip("payment", "the change is not clear")
     if change is None and paid > total:
