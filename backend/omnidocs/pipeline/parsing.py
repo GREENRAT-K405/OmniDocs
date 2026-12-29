@@ -149,7 +149,7 @@ def parse_amount(text: str, decimal_mark: str | None = None, currency: str | Non
         grouped = _GROUPS.fullmatch(whole)
         if grouped and mark and mark in whole:
             continue
-        if grouped or re.fullmatch("[0-9]+", whole) or (mark and not whole):
+        if grouped or re.fullmatch("[0-9]+", whole) or (mark and not whole and len(cents) <= 2):  # `.50`
             digits = re.sub(r"\D", "", whole) or "0"
             readings[mark] = Decimal(f"{digits}.{cents}" if mark else digits)
 
@@ -167,19 +167,29 @@ def find_decimal_mark(texts: Iterable[str]) -> str | None:
 
     `1,234.56` or `1.250.000` settles it alone. `12.30` could be a time, so two of those are
     needed. If the amounts disagree, the answer is None.
+
+    Quantities such as `1.00` can stand beside prices such as `45.000`, so two weak hints never
+    turn that price into 45. They can only show that the other mark separates thousands.
     """
     score = {".": 0, ",": 0}
+    strong, doubtful = set(), set()
     for word in (word for text in texts for word in text.split()):
-        if parse_amount(word).value is None:
+        options = parse_amount(word).options
+        if len(options) != 1:
+            doubtful |= set(re.findall(r"[.,]", word)) if options else set()
             continue
         marks = re.findall(r"[.,]", word)
         if len(marks) >= 2:
             is_grouping = marks[0] == marks[-1]
             other = "," if marks[-1] == "." else "."
-            score[other if is_grouping else marks[-1]] += 2
+            mark = other if is_grouping else marks[-1]
+            score[mark] += 2
+            strong.add(mark)
         elif re.search(r"\d[.,]\d\d(?!\d)", word):
             score[marks[0]] += 1
     best = max(score, key=score.get)
+    if best in doubtful - strong:
+        return None
     return best if score[best] >= 2 and min(score.values()) == 0 else None
 
 

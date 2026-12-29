@@ -32,7 +32,7 @@ class Source(_Model):
 
 class FieldValue[T](_Model):
     value: T | None = None
-    options: tuple[T, ...] = ()  # the possible readings, when there are several
+    options: tuple[T, ...] = ()  # the possible readings; kept even after the sums settle on one
     source: Source | None = None
 
     @computed_field
@@ -73,4 +73,7 @@ class Record(_Model):
     discount: Amount = Amount()
     service: Amount = Amount()
     tax: Amount = Amount()
+    rounding: Amount = Amount()
     total: Amount = Amount()
+    paid: Amount = Amount()
+    change: Amount = Amount()

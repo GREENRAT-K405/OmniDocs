@@ -59,7 +59,7 @@ def test_known_facts_settle_an_unclear_amount():
 
 @pytest.mark.parametrize(
     "text",
-    ["", "TOTAL", "4S.00", "10%", "2 x 45.00", "1,23.45", "1,234,56", "45RM50", "14/03/2026", "-", "()", "."],
+    ["", "TOTAL", "4S.00", ".20000", "10%", "2 x 45.00", "1,23.45", "1,234,56", "45RM50", "14/03/2026", "-", "()", "."],
 )
 def test_not_an_amount(text):
     assert parse_amount(text).options == ()
@@ -74,6 +74,8 @@ def test_not_an_amount(text):
         (["12.30"], None),  # may be a time
         (["4,50", "12,00", "1,234.56"], None),
         (["45.000", "14.03.2026", "Tea"], None),
+        (["1.00", "2.00", "45.000"], None),  # quantities say nothing about the price
+        (["4.50", "2.00", "1,250"], "."),
     ],
 )
 def test_decimal_mark_of_a_document(texts, expected):

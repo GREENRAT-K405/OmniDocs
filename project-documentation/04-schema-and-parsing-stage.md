@@ -1,7 +1,7 @@
 # 04. Schema and parsing stage
 
 Code: `backend/omnidocs/pipeline/record.py`, `backend/omnidocs/pipeline/parsing.py` · Tests: `backend/tests/test_record.py`, `backend/tests/test_parsing.py`
-Previous: [03. OCR stage](03-ocr-stage.md) · Next: rules
+Previous: [03. OCR stage](03-ocr-stage.md) · Next: [05. Rules and JSON](05-rules-and-json-stage.md)
 
 ## In 30 seconds
 
@@ -24,13 +24,13 @@ Previous: [03. OCR stage](03-ocr-stage.md) · Next: rules
 | None, but there was text | `4S.00` | `unreadable` |
 | No text was found for the field | | `missing` |
 
-**This stage does not choose fields.** It can say that `47.70` is an amount, but not that it is the *total*. The rules do that next, and they will fill in the record.
+**This stage does not choose fields.** It can say that `47.70` is an amount, but not that it is the *total*. The [rules](05-rules-and-json-stage.md) do that next, and they fill in the record.
 
 ## The schema (`record.py`)
 
 | Model | What it holds |
 |---|---|
-| `Record` | Vendor, address, invoice number, date, currency, items, subtotal, discount, service, tax, total |
+| `Record` | Vendor, address, invoice number, date, currency, items, subtotal, discount, service, tax, rounding, total, paid, change |
 | `LineItem` | Description, quantity, unit price, amount |
 | `FieldValue` | One field: value, options, source and status |
 | `Source` | Page, original text, box, label and OCR confidence |
@@ -88,7 +88,7 @@ By facts about the document, never by a guess:
 - **Decimal mark:** if the page also has `1,234.56`, then `.` marks the cents.
 - **Date order:** `day_first` settles `03/04/2026`.
 
-These facts only choose between several readings. They never overrule text that has just one. For now they are inputs to the parsers; the rules and batch settings will supply them.
+These facts only choose between several readings. They never overrule text that has just one. The rules supply them, from the page or from the `--currency` and `--day-first` settings.
 
 ## Decisions and why
 
@@ -120,6 +120,9 @@ Run on 649 labelled amounts from 100 receipts in the CORD v2 validation set:
 1. **A field named `date` hid the type `date`.** Pydantic could not build the model. *Fix: import the module as `dt` and use `dt.date`.*
 2. **`USD $5` was unclear.** `USD` was ignored because it had no number right beside it. *Fix: allow a currency sign in between.*
 3. **`@28,000` and `:9,000` were refused.** Found on the CORD receipts, not in my tests. *Fix: skip `@`, `:`, `=` and `+` at the start.*
+
+4. **`.20000` was read as 0.2.** The real price was `20,000`, and OCR had misread it. Found while building the rules, where it became a wrong total. *Fix: a number may start with a mark only if at most two digits follow, as in `.50`.*
+5. **Quantities could mislead `find_decimal_mark`.** `1.00` beside `45.000` suggested that `.` marks the cents, which would make the price 45. *Fix: such weak hints no longer count against an unclear price.*
 
 One trap was avoided by design: the dot in `Rs.500` belongs to `Rs.`. Removing only `Rs` would leave `.500`, which is half a rupee.
 
@@ -155,11 +158,11 @@ Two dates in 2010, so it is unclear. It could also be a version number. The pars
 5. **One misread mark can block `find_decimal_mark`**, because it needs all the amounts to agree. That leaves more values unclear, but not wrong.
 6. **The no-cents list assumes how prices are printed.** A rupiah price with three decimals would be misread, though this is very unlikely.
 7. **Limited currency list:** about 40 codes, and `$` offers only seven common dollar and peso currencies.
-8. **No fields yet for tips, rounding, cash or change.**
+8. **No field yet for tips.**
 
 ## What the tests prove
 
-There are 90 test cases for this stage. The most important ones:
+There are 93 test cases for this stage. The most important ones:
 - 28 ways of writing an amount give the exact value, with `47.70` never becoming `47.7`
 - `45.000` is unclear, and a known currency or decimal mark settles it
 - a known decimal mark never overrules a clear amount
