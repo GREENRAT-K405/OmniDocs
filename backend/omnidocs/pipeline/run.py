@@ -5,6 +5,7 @@ Try it:  uv run python -m omnidocs.pipeline.run receipt.jpg --currency EUR --day
 
 import argparse
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -12,12 +13,14 @@ from pydantic import BaseModel
 
 from omnidocs.pipeline.intake import DATA_DIR, Rejected, intake
 from omnidocs.pipeline.llm_extractor import Ask, ModelError, ask_model, improve
-from omnidocs.pipeline.ocr import read_page
+from omnidocs.pipeline.ocr import PageText, read_page
 from omnidocs.pipeline.parsing import parse_currency
-from omnidocs.pipeline.preprocessing import prepare
+from omnidocs.pipeline.preprocessing import Page, prepare
 from omnidocs.pipeline.record import Record
 from omnidocs.pipeline.rules import extract
 from omnidocs.pipeline.validation import Validation, settle, validate
+
+MODEL_NOT_USED = "the backup model was not used"
 
 
 class Output(BaseModel):
@@ -26,6 +29,16 @@ class Output(BaseModel):
     read_by: str  # "rules", or "rules and model"
     record: Record
     validation: Validation
+
+
+@dataclass(frozen=True)
+class ReadFile:
+    """A file whose text has been read, before anything is taken out of it."""
+
+    folder: Path
+    images: tuple[Path, ...]
+    pages: tuple[PageText, ...]
+    warnings: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -45,25 +58,48 @@ def process(
     ask: Ask | None = ask_model,
 ) -> Processed | Rejected:
     """`ask` is the backup model, used only if the sums do not confirm the rules. None turns it off."""
+    file = read_file(path, storage)
+    if isinstance(file, Rejected):
+        return file
+    output, warnings = find_values(file, currency, day_first, ask)
+    json_path = file.folder / "record.json"
+    json_path.write_text(output.model_dump_json(indent=2), encoding="utf-8")
+    return Processed(output.read_by, output.record, output.validation, json_path, warnings)
+
+
+def read_file(
+    path: Path,
+    storage: Path = DATA_DIR,
+    preprocess: bool = True,
+    read: Callable[[Page], PageText] = read_page,
+) -> ReadFile | Rejected:
+    """The slow first half: check the file, prepare its pages and read their text."""
     file = intake(path, storage)
     if isinstance(file, Rejected):
         return file
-    prepared = prepare(file)
-    pages = [read_page(page) for page in prepared.pages]
-    warnings = [*file.warnings, *prepared.warnings]
-    record, read_by = settle(extract(pages, currency, day_first)), "rules"
+    prepared = prepare(file, preprocess)
+    return ReadFile(
+        folder=file.stored_path.parent,
+        images=tuple(page.image_path for page in prepared.pages),
+        pages=tuple(read(page) for page in prepared.pages),
+        warnings=(*file.warnings, *prepared.warnings),
+    )
+
+
+def find_values(
+    file: ReadFile, currency: str | None, day_first: bool | None, ask: Ask | None
+) -> tuple[Output, tuple[str, ...]]:
+    """The second half: rules, sums, and the model if the sums do not pass. Also gives the warnings."""
+    warnings = file.warnings
+    record, read_by = settle(extract(file.pages, currency, day_first)), "rules"
     validation = validate(record)
-    if ask and pages and validation.verdict != "passed":
+    if ask and file.pages and validation.verdict != "passed":
         try:
-            images = [page.image_path for page in prepared.pages]
-            record, read_by = improve(record, images, pages, day_first, ask), "rules and model"
-            validation = validate(record)
+            record = improve(record, file.images, file.pages, day_first, ask)
+            validation, read_by = validate(record), "rules and model"
         except ModelError as e:
-            warnings.append(f"the backup model was not used: {e}")
-    json_path = file.stored_path.with_name("record.json")
-    output = Output(read_by=read_by, record=record, validation=validation)
-    json_path.write_text(output.model_dump_json(indent=2), encoding="utf-8")
-    return Processed(read_by, record, validation, json_path, tuple(warnings))
+            warnings = (*warnings, f"{MODEL_NOT_USED}: {e}")
+    return Output(read_by=read_by, record=record, validation=validation), warnings
 
 
 def summary(record: Record) -> str:

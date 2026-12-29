@@ -1,7 +1,7 @@
 # 07. Backup model stage
 
 Code: `backend/omnidocs/pipeline/llm_extractor.py` · Tests: `backend/tests/test_llm_extractor.py`
-Previous: [06. Validation](06-validation-stage.md) · Next: human review
+Previous: [06. Validation](06-validation-stage.md) · Next: [08. Evaluation](08-evaluation-stage.md)
 
 ## In 30 seconds
 
@@ -131,7 +131,7 @@ There is not enough labelled data yet. Corrections from human review could provi
 3. **At most four pages are shown:** the first three and the last.
 4. **It inherits OCR gaps.** A correct value that OCR missed is flagged unless a sum proves it.
 5. **The product name comes from the model**, including its spelling. The OCR text is kept in `source.text`.
-6. **Small samples, one kind of document.** Not yet measured on invoices.
+6. **Small samples, one kind of document.** Results on real GST bills are in [08. Evaluation](08-evaluation-stage.md).
 
 ## What the tests prove
 

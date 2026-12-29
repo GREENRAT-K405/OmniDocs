@@ -86,15 +86,22 @@ class Prepared:
     warnings: tuple[str, ...]
 
 
-def prepare(file: Accepted) -> Prepared:
-    """Save page_1.png, page_2.png, ... beside the original."""
+def prepare(file: Accepted, improve: bool = True) -> Prepared:
+    """Save page_1.png, page_2.png, ... beside the original.
+
+    Without `improve` the pages are only drawn. That is for measuring what this stage is worth.
+    """
     folder = file.stored_path.parent
     pages, warnings = [], list(file.warnings)
 
     for number, load in load_pages(file):
         try:
             loaded = load()
-            image = shrink(clean(loaded.image))
+            if improve:
+                image = shrink(clean(loaded.image))
+            else:
+                loaded = _Loaded(loaded.image, None, "preprocessing is off")
+                image = loaded.image.convert("RGB")
         except (pdfium.PdfiumError, OSError, SyntaxError, ValueError):
             warnings.append(f"Page {number} is damaged and was skipped.")
             continue
