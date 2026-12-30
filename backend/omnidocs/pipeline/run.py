@@ -19,6 +19,7 @@ from omnidocs.pipeline.preprocessing import Page, prepare
 from omnidocs.pipeline.record import Record
 from omnidocs.pipeline.rules import extract
 from omnidocs.pipeline.validation import Validation, settle, validate
+from omnidocs.review.store import DATABASE, Document, Store
 
 MODEL_NOT_USED = "the backup model was not used"
 
@@ -127,6 +128,16 @@ def summary(record: Record) -> str:
     return "\n".join(lines)
 
 
+def _save(name: str, result: Processed) -> Document:
+    """Into the database beside the files, so that a person can review it."""
+    folder = result.json_path.parent  # data/files/<hash>
+    store = Store(folder.parents[1] / DATABASE)
+    try:
+        return store.add(folder.name, name, result.record, result.read_by, result.warnings)
+    finally:
+        store.close()
+
+
 def _currency_code(text: str) -> str:
     if (code := parse_currency(text.upper()).value) is None:
         raise argparse.ArgumentTypeError(f"{text!r} is not a known currency code, such as EUR")
@@ -166,6 +177,10 @@ def main() -> int:
         for check in result.validation.checks:
             print(f"    {check.status:11} {check.detail}")
         print(f"  JSON: {result.json_path}")
+        document = _save(path.name, result)
+        print(f"  STATUS: {document.status}")
+        for doubt in document.doubts:
+            print(f"    {doubt.field or 'document':11} {doubt.reason}")
     return 1 if failed else 0
 
 

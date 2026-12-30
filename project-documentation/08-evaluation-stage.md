@@ -1,7 +1,7 @@
 # 08. Evaluation stage
 
 Code: `backend/omnidocs/evaluation/` (`samples.py`, `scoring.py`, `run.py`) · Tests: `test_samples.py`, `test_scoring.py`, `test_evaluation.py`
-Previous: [07. Backup model](07-backup-model-stage.md) · Next: human review
+Previous: [07. Backup model](07-backup-model-stage.md) · Next: [09. Human review](09-human-review-stage.md)
 
 ## In 30 seconds
 

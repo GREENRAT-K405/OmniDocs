@@ -8,6 +8,7 @@ from omnidocs.pipeline import run
 from omnidocs.pipeline.intake import Rejected
 from omnidocs.pipeline.llm_extractor import Answer, ModelError
 from omnidocs.pipeline.run import Output, process
+from omnidocs.review.store import DATABASE, Store
 
 ROWS = [
     ("Example Trading Ltd", ""),
@@ -63,6 +64,9 @@ def test_bad_file_does_not_stop_the_others(tmp_path, monkeypatch, capsys):
     assert run.main() == 1
     out = capsys.readouterr().out
     assert "REJECTED" in out and "SKIPPED" in out and "JSON:" in out
+    store = Store(tmp_path / "data" / DATABASE)  # beside the files, not in the user's own data
+    assert [(d.name, d.status) for d in store.documents()] == [("blank.png", "to review")]
+    store.close()
 
 
 def test_model_is_asked_only_when_the_sums_do_not_pass(tmp_path):
